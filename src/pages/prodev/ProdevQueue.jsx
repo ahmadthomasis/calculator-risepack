@@ -83,7 +83,7 @@ function DetailModal({ order: o, names, onClose, onUploadResult, onDeleteFile, u
         <Row k="Deadline" v={fmtDate(o.deadline)} />
         <Row k="PIC Sales" v={o.pic_sales} />
         <Row k="Innersales (pembuat)" v={names[o.created_by]} />
-        <Row k="PIC Layouter" v={names[o.layouter_id]} />
+        <Row k="PIC Layouter" v={names[o.layouter_id] || 'Belum ditugaskan'} />
         <Row k="Jenis Kemasan" v={o.jenis_kemasan} />
         <Row k="Model Layout" v={o.model_layout} />
         <Row k="Status Jasa" v={STATUS_JASA_LABEL[o.status_jasa]} />
@@ -186,6 +186,7 @@ export default function ProdevQueue() {
   const { profile } = useAuth()
   const [orders, setOrders] = useState([])
   const [names, setNames]   = useState({})
+  const [tim, setTim]       = useState([])   // user role prodev (layouter + leader), untuk pilihan penugasan
   const [filter, setFilter] = useState('aktif')  // aktif|layout|rakit|selesai|all
   const [typeFilter, setTypeFilter] = useState('all')
   const [mineOnly, setMineOnly] = useState(false)
@@ -215,8 +216,22 @@ export default function ProdevQueue() {
       .eq('is_cancelled', false)
       .order('deadline', { ascending: true, nullsFirst: false })
     setOrders(data || [])
-    const { data: profs } = await supabase.from('profiles').select('id, full_name')
+    const { data: profs } = await supabase.from('profiles').select('id, full_name, role')
     setNames(Object.fromEntries((profs || []).map(p => [p.id, p.full_name])))
+    setTim((profs || []).filter(p => p.role === 'prodev').sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '')))
+  }
+
+  // ── Leader prodev / manager: tugaskan (atau pindahkan) layout ke seseorang ──
+  // urutan_layout dikosongkan karena order pindah ke antrian layouter lain;
+  // di sana ia ikut urutan otomatis sampai innersales menggesernya.
+  async function tugaskan(o, layouterId) {
+    if ((o.layouter_id || '') === layouterId) return
+    setBusyId(o.id)
+    const { error } = await supabase.from('prodev_orders')
+      .update({ layouter_id: layouterId || null, urutan_layout: null }).eq('id', o.id)
+    if (error) alert('Gagal menugaskan: ' + error.message)
+    else setOrders(prev => prev.map(x => x.id === o.id ? { ...x, layouter_id: layouterId || null, urutan_layout: null } : x))
+    setBusyId(null)
   }
 
   // ── Aksi layouter: tandai layout selesai hari ini ──
@@ -330,10 +345,15 @@ export default function ProdevQueue() {
     if (error) alert('Gagal: ' + error.message)
   }
 
-  const counts = { aktif:0, layout:0, rakit:0, selesai:0, all: orders.length }
+  const counts = { aktif:0, belum:0, layout:0, rakit:0, selesai:0, all: orders.length }
+  const bebanLayout = {}   // jumlah layout aktif per layouter -- bahan leader membagi tugas
   orders.forEach(o => {
     const st = deriveStatus(o)
-    if (st === 'layout') { counts.layout++; counts.aktif++ }
+    if (st === 'layout') {
+      counts.layout++; counts.aktif++
+      if (!o.layouter_id) counts.belum++
+      else bebanLayout[o.layouter_id] = (bebanLayout[o.layouter_id] || 0) + 1
+    }
     else if (st === 'rakit') { counts.rakit++; counts.aktif++ }
     else counts.selesai++ // terima + selesai dianggap selesai dari sisi prodev
   })
@@ -358,6 +378,7 @@ export default function ProdevQueue() {
     .filter(o => {
       const st = deriveStatus(o)
       if (filter === 'aktif')   return st === 'layout' || st === 'rakit'
+      if (filter === 'belum')   return st === 'layout' && !o.layouter_id
       if (filter === 'layout')  return st === 'layout'
       if (filter === 'rakit')   return st === 'rakit'
       if (filter === 'selesai') return st === 'terima' || st === 'selesai'
@@ -387,13 +408,16 @@ export default function ProdevQueue() {
       if (ra !== rb) return ra - rb
       if (ra === 2) return 0
       if (ra === 0 && a.layouter_id !== b.layouter_id) {
-        return (names[a.layouter_id] || '~').localeCompare(names[b.layouter_id] || '~')
+        // Belum ditugaskan paling atas supaya leader langsung melihatnya
+        return (a.layouter_id ? names[a.layouter_id] || '~' : '').localeCompare(b.layouter_id ? names[b.layouter_id] || '~' : '')
       }
       return antrian[a.id].no - antrian[b.id].no
     })
 
   const isManager     = profile?.role === 'manager'
   const isLayouter    = profile?.role === 'prodev'
+  const isLeader      = isLayouter && !!profile?.is_prodev_leader
+  const bisaTugaskan  = isLeader || isManager
   const isSampleMaker = profile?.role === 'sample_maker'
   const isInnersales  = profile?.role === 'sales' && profile?.is_innersales
   const bisaAturUrutan = isManager || isInnersales
@@ -407,10 +431,19 @@ export default function ProdevQueue() {
       </div>
 
       <div style={{ display:'flex', gap:14, marginBottom:20, flexWrap:'wrap' }}>
+        <Stat label="Belum Ditugaskan" value={counts.belum} color="#dc2626" />
         <Stat label="Menunggu Layout" value={counts.layout}  color="#d97706" />
         <Stat label="Proses Rakit"    value={counts.rakit}   color="#2563eb" />
         <Stat label="Selesai"         value={counts.selesai} color="#16a34a" />
       </div>
+
+      {bisaTugaskan && counts.belum > 0 && (
+        <div style={{ background:'#fef2f2', border:'1px solid #fecaca', color:'#991b1b', borderRadius:10, padding:'10px 14px', fontSize:13, marginBottom:14 }}>
+          <b>{counts.belum} request belum ditugaskan.</b> Pilih layouter di kolom "Layouter"
+          {isLeader ? ' — kalau semua penuh, pilih dirimu sendiri.' : '.'}
+          {' '}Beban sekarang: {tim.map(l => `${l.full_name} ${bebanLayout[l.id] || 0}`).join(' · ') || '—'}
+        </div>
+      )}
 
       {isManager && (layouterRanking.length > 0 || makerRanking.length > 0) && (
         <div style={{ fontSize:12.5, color:'#6b7280', marginBottom:14, display:'flex', flexDirection:'column', gap:3 }}>
@@ -426,7 +459,7 @@ export default function ProdevQueue() {
       <div style={s.card}>
         <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:14, flexWrap:'wrap' }}>
           <div style={{ display:'flex', gap:6, flexWrap:'wrap', marginRight:'auto' }}>
-            {[['aktif','Aktif'],['layout','Menunggu Layout'],['rakit','Proses Rakit'],['selesai','Selesai'],['all','Semua']].map(([val, lbl]) => (
+            {[['aktif','Aktif'],['belum','Belum Ditugaskan'],['layout','Menunggu Layout'],['rakit','Proses Rakit'],['selesai','Selesai'],['all','Semua']].map(([val, lbl]) => (
               <button key={val} onClick={() => setFilter(val)} style={{
                 padding:'6px 14px', borderRadius:20, fontSize:12.5, fontWeight:600, cursor:'pointer',
                 border: filter === val ? `1px solid ${C.orange}` : `1px solid ${C.border}`,
@@ -503,13 +536,13 @@ export default function ProdevQueue() {
                               background: antrian[o.id].no === 1 ? STATUS_COLOR[st] : '#fff',
                               color: antrian[o.id].no === 1 ? '#fff' : STATUS_COLOR[st],
                               border: `2px solid ${STATUS_COLOR[st]}`,
-                            }} title={`Antrian ${st === 'layout' ? `layout ${names[o.layouter_id] || ''}` : 'rakit'} ke-${antrian[o.id].no} dari ${antrian[o.id].total}`}>
+                            }} title={`Antrian ${st === 'layout' ? `layout ${names[o.layouter_id] || 'belum ditugaskan'}` : 'rakit'} ke-${antrian[o.id].no} dari ${antrian[o.id].total}`}>
                               {antrian[o.id].no}
                             </span>
                             {antrian[o.id].no === 1 && <span style={{ fontSize:10.5, fontWeight:700, color:STATUS_COLOR[st] }}>Kerjakan dulu</span>}
                           </div>
                           <div style={{ fontSize:10.5, color:'#9ca3af', marginTop:4 }}>
-                            {st === 'layout' ? `Layout ${names[o.layouter_id] || ''}` : 'Rakit'} · {antrian[o.id].no}/{antrian[o.id].total}
+                            {st === 'layout' ? (o.layouter_id ? `Layout ${names[o.layouter_id] || ''}` : 'Belum ditugaskan') : 'Rakit'} · {antrian[o.id].no}/{antrian[o.id].total}
                           </div>
                           {bisaAturUrutan && (
                             <div style={{ display:'flex', gap:4, marginTop:5 }}>
@@ -547,7 +580,24 @@ export default function ProdevQueue() {
                     </td>
                     <td style={s.td}>{names[o.created_by] || '—'}</td>
                     <td style={{ ...s.td, whiteSpace:'nowrap', color: lewat ? '#dc2626' : C.dark, fontWeight: lewat ? 600 : 400 }}>{fmtDate(o.deadline)}</td>
-                    <td style={s.td}>{names[o.layouter_id] || '—'}</td>
+                    <td style={s.td}>
+                      {bisaTugaskan && st === 'layout' ? (
+                        <select disabled={busy} value={o.layouter_id || ''} onChange={e => tugaskan(o, e.target.value)}
+                          title="Tugaskan layout ke…"
+                          style={{ padding:'5px 6px', borderRadius:6, fontSize:12, outline:'none', maxWidth:170,
+                            border: o.layouter_id ? `1px solid ${C.border}` : '1.5px solid #dc2626',
+                            background: o.layouter_id ? '#fff' : '#fef2f2',
+                            color: o.layouter_id ? C.dark : '#dc2626', fontWeight: o.layouter_id ? 400 : 700 }}>
+                          <option value="">— Tugaskan ke… —</option>
+                          {tim.map(l => (
+                            <option key={l.id} value={l.id}>
+                              {l.full_name}{l.id === profile?.id ? ' (saya sendiri)' : ''} · {bebanLayout[l.id] || 0} aktif
+                            </option>
+                          ))}
+                        </select>
+                      ) : o.layouter_id ? (names[o.layouter_id] || '—')
+                        : st === 'layout' ? <span style={s.badge('#dc2626')}>Belum ditugaskan</span> : '—'}
+                    </td>
                     <td style={s.td}><span style={s.badge(STATUS_COLOR[st])}>{STATUS_LABEL[st]}</span></td>
                     <td style={{ ...s.td, whiteSpace:'nowrap' }}>
                       {fmtDate(o.tanggal_selesai_layout)}
@@ -586,9 +636,12 @@ export default function ProdevQueue() {
                         <>
                           <a href={templateUrlFor(o)} target="_blank" rel="noreferrer" title="Buka template dieline di Pacdora"
                             style={{ ...s.btnGhost, textDecoration:'none', marginRight:6, borderColor:'#c4b5fd', color:'#6d28d9' }}>🎨 Template ↗</a>
-                          <button style={{ ...s.btnBlue, opacity: (o.layout_result_files||[]).length ? 1 : 0.55 }} disabled={busy}
-                            title={(o.layout_result_files||[]).length ? 'Tandai layout selesai' : 'Upload hasil layout dulu (via Detail)'}
-                            onClick={() => selesaiLayout(o)}>Layout Selesai</button>
+                          {/* Hanya layouter yang ditugaskan (atau leader) yang menutup layout */}
+                          {o.layouter_id && (o.layouter_id === profile?.id || isLeader) && (
+                            <button style={{ ...s.btnBlue, opacity: (o.layout_result_files||[]).length ? 1 : 0.55 }} disabled={busy}
+                              title={(o.layout_result_files||[]).length ? 'Tandai layout selesai' : 'Upload hasil layout dulu (via Detail)'}
+                              onClick={() => selesaiLayout(o)}>Layout Selesai</button>
+                          )}
                         </>
                       )}
                       {isSampleMaker && st === 'rakit' && (
