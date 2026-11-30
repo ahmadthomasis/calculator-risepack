@@ -68,7 +68,7 @@ export default function UserManagement() {
       const data = await callFunction('manage-user', { action: 'list' })
       // Gabungkan data prodev (is_innersales + pemetaan layouter) dari tabel profiles.
       // Edge Function 'manage-user' tidak tahu kolom baru ini, jadi diambil terpisah.
-      const { data: profs } = await supabase.from('profiles').select('id, is_innersales, default_layouter_id')
+      const { data: profs } = await supabase.from('profiles').select('id, is_innersales, is_prodev_leader')
       const profMap = Object.fromEntries((profs || []).map(p => [p.id, p]))
 
       // Pegangan innersales (tabel innersales_sales). Lihat
@@ -84,7 +84,7 @@ export default function UserManagement() {
       setUsers((data.users || []).map(u => ({
         ...u,
         is_innersales: profMap[u.id]?.is_innersales || false,
-        default_layouter_id: profMap[u.id]?.default_layouter_id || null,
+        is_prodev_leader: profMap[u.id]?.is_prodev_leader || false,
       })))
       setError(null)
     } catch (e) {
@@ -119,7 +119,7 @@ export default function UserManagement() {
       return
     }
     setUsers(prev => prev.map(u => u.id === userId ? { ...u, ...patch } : u))
-    showToast('success', 'Pengaturan innersales diperbarui')
+    showToast('success', 'Pengaturan diperbarui')
   }
 
   // Tambah / hapus sales pegangan seorang innersales. Ditulis langsung ke
@@ -307,7 +307,7 @@ export default function UserManagement() {
                   <th style={s.th}>Nama</th>
                   <th style={s.th}>Email</th>
                   <th style={s.th}>Role</th>
-                  <th style={s.th}>Innersales → Layouter &amp; Sales</th>
+                  <th style={s.th}>Innersales / Leader Prodev</th>
                   <th style={s.th}>Status</th>
                   <th style={{ ...s.th, textAlign:'right' }}>Aksi</th>
                 </tr>
@@ -315,7 +315,6 @@ export default function UserManagement() {
               <tbody>
                 {users.map(u => {
                   const isEditing = editingId === u.id
-                  const layouters = users.filter(x => x.role === 'prodev' && !x.banned)
                   // Kandidat pegangan: akun sales aktif selain dirinya sendiri.
                   const kandidatSales = users.filter(x => x.role === 'sales' && !x.banned && x.id !== u.id)
                   const dipegang = pegangan[u.id] || []
@@ -352,22 +351,9 @@ export default function UserManagement() {
                         <div style={{ display:'flex', flexDirection:'column', gap:7 }}>
                           <div style={{ display:'flex', alignItems:'center', gap:8 }}>
                             <input type="checkbox" checked={!!u.is_innersales} title="Tandai sebagai innersales (bisa buat FPS/FSA)"
-                              onChange={e => updateProdevFields(u.id, {
-                                is_innersales: e.target.checked,
-                                // Kalau flag dimatikan, pemetaan layouter ikut dikosongkan
-                                ...(e.target.checked ? {} : { default_layouter_id: null }),
-                              })}
+                              onChange={e => updateProdevFields(u.id, { is_innersales: e.target.checked })}
                               style={{ width:15, height:15, cursor:'pointer' }} />
-                            {u.is_innersales && (
-                              <select
-                                style={{ ...s.select, width:'auto', padding:'5px 8px', fontSize:12 }}
-                                value={u.default_layouter_id || ''}
-                                onChange={e => updateProdevFields(u.id, { default_layouter_id: e.target.value || null })}
-                              >
-                                <option value="">— pilih layouter —</option>
-                                {layouters.map(l => <option key={l.id} value={l.id}>{l.full_name}</option>)}
-                              </select>
-                            )}
+                            {u.is_innersales && <span style={{ fontSize:12, color:'#6b7280' }}>Innersales</span>}
                           </div>
 
                           {/* Sales pegangan innersales ini. Menentukan order siapa
@@ -407,6 +393,14 @@ export default function UserManagement() {
                             </div>
                           )}
                         </div>
+                      ) : u.role === 'prodev' ? (
+                        // Leader prodev membagi request layout ke layouter (atau dirinya sendiri)
+                        <label style={{ display:'flex', alignItems:'center', gap:8, fontSize:12, color:'#6b7280', cursor:'pointer' }}>
+                          <input type="checkbox" checked={!!u.is_prodev_leader}
+                            onChange={e => updateProdevFields(u.id, { is_prodev_leader: e.target.checked })}
+                            style={{ width:15, height:15, cursor:'pointer' }} />
+                          Leader prodev (bagi tugas layout)
+                        </label>
                       ) : (
                         <span style={{ color:'#d1d5db' }}>—</span>
                       )}

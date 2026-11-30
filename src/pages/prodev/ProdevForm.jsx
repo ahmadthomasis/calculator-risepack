@@ -144,19 +144,13 @@ export default function ProdevForm() {
           jenis_sambungan: o.jenis_sambungan || '', finishing_lainnya: o.finishing_lainnya || '',
           lampiran_text: o.lampiran_text || '', lampiran_link: o.lampiran_link || '',
           lampiran_images: o.lampiran_images || [], design_files: o.design_files || [],
-          layouter_id: o.layouter_id || '', keterangan_revisi: '',
+          layouter_id: '', keterangan_revisi: '',   // ditugaskan ulang oleh leader prodev
         })
       }
       setLoading(false)
-    } else {
-      // Auto-assign layouter dari pemetaan innersales → layouter di profil.
-      // Tetap bisa diganti manual di form (mis. layouter sedang cuti).
-      setForm(f => ({
-        ...f,
-        layouter_id: profile?.default_layouter_id || '',
-        pic_sales: f.pic_sales || '',
-      }))
     }
+    // Order baru (dan FPS Ulang) masuk tanpa layouter -- leader prodev yang
+    // menentukan siapa yang mengerjakan di Antrian Prodev.
   }
 
   const set = (key) => (e) => setForm(f => ({ ...f, [key]: e.target.value }))
@@ -227,7 +221,6 @@ export default function ProdevForm() {
   function validateForm() {
     if (!form.customer_name.trim()) { alert('Nama perusahaan wajib diisi.'); return false }
     if (!form.deadline) { alert('Deadline wajib diisi.'); return false }
-    if (!form.layouter_id) { alert('PIC Layouter wajib dipilih. Kalau daftar kosong, minta manager membuat user role Prodev dulu.'); return false }
     if (revisiInfo && !form.keterangan_revisi.trim()) { alert('Keterangan revisi wajib diisi (apa yang harus diperbaiki dari layout sebelumnya?).'); return false }
     return true
   }
@@ -265,7 +258,6 @@ export default function ProdevForm() {
       lampiran_link: form.lampiran_link.trim() || null,
       lampiran_images: form.lampiran_images,
       design_files: form.design_files,
-      layouter_id: form.layouter_id || null,
     }
   }
 
@@ -406,13 +398,12 @@ export default function ProdevForm() {
               <input style={s.input} value={form.pic_sales} onChange={set('pic_sales')} placeholder="cth. M. Ma'ruf Muqoddas" />
             </div>
             <div>
-              <label style={s.label}>PIC Layouter *</label>
-              <select style={s.select} value={form.layouter_id} onChange={set('layouter_id')} required>
-                <option value="">— Pilih layouter —</option>
-                {layouters.map(l => <option key={l.id} value={l.id}>{l.full_name}</option>)}
-              </select>
+              <label style={s.label}>PIC Layouter</label>
+              <div style={{ ...s.input, background:'#f9fafb', color:'#6b7280' }}>
+                {form.layouter_id ? (layouters.find(l => l.id === form.layouter_id)?.full_name || '—') : 'Ditentukan leader prodev'}
+              </div>
               <div style={{ fontSize:11, color:'#9ca3af', marginTop:4 }}>
-                Terisi otomatis dari pemetaan innersales-mu. Ganti hanya kalau perlu.
+                Leader prodev yang membagi tugas layout setelah request masuk.
               </div>
             </div>
             <div>
