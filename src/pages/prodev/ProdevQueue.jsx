@@ -241,10 +241,17 @@ export default function ProdevQueue() {
       setDetailId(o.id)
       return
     }
-    if (!confirm(`Tandai layout "${o.customer_name} — ${o.brand_name || o.jenis_kemasan}" selesai hari ini?`)) return
+    // Order tercatat milik orang lain (atau belum ditugaskan) tapi dikerjakan
+    // layouter ini: penugasan dipindah ke dia supaya rekap sesuai kenyataan.
+    // Leader yang menutup order orang lain tidak mengambil alih penugasannya.
+    const ambilAlih = isLayouter && !isLeader && o.layouter_id !== profile?.id
+    const pemilik = o.layouter_id ? (names[o.layouter_id] || 'layouter lain') : null
+    const pesan = `Tandai layout "${o.customer_name} — ${o.brand_name || o.jenis_kemasan}" selesai hari ini?` +
+      (ambilAlih ? `\n\n${pemilik ? `Order ini tercatat milik ${pemilik}` : 'Order ini belum ditugaskan'} — PIC layouter akan dipindah ke kamu.` : '')
+    if (!confirm(pesan)) return
     setBusyId(o.id)
-    const { error } = await supabase.from('prodev_orders')
-      .update({ tanggal_selesai_layout: todayStr() }).eq('id', o.id)
+    const patch = { tanggal_selesai_layout: todayStr(), ...(ambilAlih ? { layouter_id: profile.id } : {}) }
+    const { error } = await supabase.from('prodev_orders').update(patch).eq('id', o.id)
     if (error) alert('Gagal: ' + error.message)
     setBusyId(null)
   }
@@ -636,8 +643,9 @@ export default function ProdevQueue() {
                         <>
                           <a href={templateUrlFor(o)} target="_blank" rel="noreferrer" title="Buka template dieline di Pacdora"
                             style={{ ...s.btnGhost, textDecoration:'none', marginRight:6, borderColor:'#c4b5fd', color:'#6d28d9' }}>🎨 Template ↗</a>
-                          {/* Hanya layouter yang ditugaskan (atau leader) yang menutup layout */}
-                          {o.layouter_id && (o.layouter_id === profile?.id || isLeader) && (
+                          {/* Semua layouter boleh menutup layout -- kalau bukan miliknya,
+                              selesaiLayout memindahkan PIC ke dia (dengan konfirmasi). */}
+                          {(
                             <button style={{ ...s.btnBlue, opacity: (o.layout_result_files||[]).length ? 1 : 0.55 }} disabled={busy}
                               title={(o.layout_result_files||[]).length ? 'Tandai layout selesai' : 'Upload hasil layout dulu (via Detail)'}
                               onClick={() => selesaiLayout(o)}>Layout Selesai</button>
