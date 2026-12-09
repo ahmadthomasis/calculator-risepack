@@ -470,6 +470,9 @@ export default function Calculator() {
       { data: fin },
       { data: addl },
       { data: finSplit },
+      { data: quots },
+      { data: vendorRows },
+      { data: drafts },
     ] = await Promise.all([
       supabase.from('requests').select('*').eq('id', requestId).single(),
       supabase.from('raw_materials').select('*').eq('category','material').order('name'),
@@ -479,10 +482,20 @@ export default function Calculator() {
       supabase.from('raw_materials').select('*').eq('category','finishing_wo').order('name'),
       supabase.from('raw_materials').select('id,name,price,rate_per_kg,rate_a,rate_b,minimum_charge').eq('category','additional').order('name'),
       supabase.from('finishing_wo_split_rules').select('*'),
+      // Semua di bawah ini tidak saling bergantung, jadi ikut diambil paralel
+      // (dulu berurutan: tiap await menambah satu kali bolak-balik ke server).
+      // Quotation aktif untuk request ini (bisa lebih dari 1, satu per qty)
+      supabase.from('quotations').select('*')
+        .eq('request_id', requestId).eq('is_active', true).eq('is_draft', false),
+      // Nama vendor yang pernah dipakai (autocomplete)
+      supabase.from('quotations').select('vendor_name').not('vendor_name', 'is', null),
+      // Draft milik estimator ini, terbaru dulu (lihat catatan di saveDraftFor)
+      profile
+        ? supabase.from('quotations').select('*')
+            .eq('request_id', requestId).eq('estimator_id', profile.id).eq('is_draft', true)
+            .order('updated_at', { ascending: false })
+        : Promise.resolve({ data: [] }),
     ])
-    // Load semua quotation aktif untuk request ini (bisa lebih dari 1, satu per qty)
-    const { data: quots } = await supabase.from('quotations').select('*')
-      .eq('request_id', requestId).eq('is_active', true).eq('is_draft', false)
 
     // Load data purchasing comparisons untuk quotation aktif (kalau ada)
     // Dipakai untuk panel benchmarking purchasing di Calculator
@@ -513,19 +526,9 @@ export default function Calculator() {
 
     // Daftar nama vendor unik yang pernah dipakai (untuk autocomplete), supaya
     // estimator konsisten penulisan nama vendor, bukan ketik bebas tiap kali.
-    const { data: vendorRows } = await supabase.from('quotations')
-      .select('vendor_name').not('vendor_name', 'is', null)
     const uniqueVendors = [...new Set((vendorRows || []).map(v => v.vendor_name).filter(Boolean))].sort()
     setVendorNameSuggestions(uniqueVendors)
 
-    // Load draft milik estimator yang sedang login untuk request ini (auto-save dari sesi sebelumnya)
-    // Urutkan terbaru dulu, supaya kalau ada duplikat (lihat catatan di saveDraftFor),
-    // draft yang dipakai adalah yang paling baru.
-    const { data: drafts } = profile
-      ? await supabase.from('quotations').select('*')
-          .eq('request_id', requestId).eq('estimator_id', profile.id).eq('is_draft', true)
-          .order('updated_at', { ascending: false })
-      : { data: [] }
 
     // Tentukan daftar qty: dari quantities (array baru) dengan fallback ke quantity (lama, tunggal)
     const qtys = Array.isArray(req?.quantities) && req.quantities.length > 0
