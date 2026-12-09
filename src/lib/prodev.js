@@ -25,6 +25,7 @@ export const BAYAR_LABEL    = { gratis: 'Gratis', bayar: 'Bayar' }
 //    tidak pernah ada dua sumber kebenaran yang bisa saling bertentangan. ──
 export function deriveStatus(o) {
   if (o.is_cancelled)              return 'cancelled'
+  if (o.is_hold && !o.tanggal_selesai_rakit) return 'hold'  // ditahan, keluar dari antrian
   if (!o.tanggal_selesai_layout)   return 'layout'   // menunggu/proses layout
   if (!o.tanggal_selesai_rakit)    return 'rakit'    // layout selesai, proses rakit
   if (!o.status_diterima_sales)    return 'terima'   // rakit selesai, menunggu diterima sales
@@ -117,6 +118,7 @@ export function rencanaGeser(orders, id, posisiBaru) {
 export const STATUS_LABEL = {
   layout:    'Proses Layout',
   rakit:     'Proses Rakit',
+  hold:      'Hold',
   terima:    'Menunggu Diterima',
   selesai:   'Selesai',
   cancelled: 'Dibatalkan',
@@ -125,6 +127,7 @@ export const STATUS_LABEL = {
 export const STATUS_COLOR = {
   layout:    '#d97706',
   rakit:     '#2563eb',
+  hold:      '#64748b',
   terima:    '#7c3aed',
   selesai:   '#16a34a',
   cancelled: '#9ca3af',
