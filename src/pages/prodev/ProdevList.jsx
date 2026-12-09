@@ -81,7 +81,7 @@ export default function ProdevList() {
     }
   }
 
-  const counts = { all: 0, layout: 0, rakit: 0, terima: 0, selesai: 0 }
+  const counts = { all: 0, layout: 0, rakit: 0, hold: 0, terima: 0, selesai: 0 }
   orders.forEach(o => {
     const st = deriveStatus(o)
     if (st !== 'cancelled') counts.all++
@@ -150,7 +150,7 @@ export default function ProdevList() {
 
         {/* Filter status */}
         <div style={{ display:'flex', gap:6, marginBottom:14, flexWrap:'wrap' }}>
-          {[['all','Semua'],['layout','Proses Layout'],['rakit','Proses Rakit'],['terima','Menunggu Diterima'],['selesai','Selesai']].map(([val, lbl]) => (
+          {[['all','Semua'],['layout','Proses Layout'],['rakit','Proses Rakit'],['hold','Hold'],['terima','Menunggu Diterima'],['selesai','Selesai']].map(([val, lbl]) => (
             <button key={val} onClick={() => setFilter(val)} style={{
               padding:'6px 14px', borderRadius:20, fontSize:12.5, fontWeight:600, cursor:'pointer',
               border: filter === val ? `1px solid ${C.orange}` : `1px solid ${C.border}`,
@@ -194,7 +194,10 @@ export default function ProdevList() {
                     <td style={s.td}>{o.brand_name || '—'}<div style={{ fontSize:11, color:'#9ca3af' }}>{o.jenis_kemasan}{o.model_layout ? ` · ${o.model_layout}` : ''}</div></td>
                     <td style={{ ...s.td, whiteSpace:'nowrap' }}>{fmtDate(o.deadline)}</td>
                     <td style={s.td}>{names[o.layouter_id] || '—'}</td>
-                    <td style={s.td}><span style={s.badge(STATUS_COLOR[st])}>{STATUS_LABEL[st]}</span></td>
+                    <td style={s.td}>
+                      <span style={s.badge(STATUS_COLOR[st])}>{STATUS_LABEL[st]}</span>
+                      {st === 'hold' && o.alasan_hold && <div style={{ fontSize:11, color:'#64748b', marginTop:3, maxWidth:180 }}>{o.alasan_hold}</div>}
+                    </td>
                     <td style={{ ...s.td, whiteSpace:'nowrap' }}>{fmtDate(o.tanggal_selesai_layout)}</td>
                     <td style={{ ...s.td, whiteSpace:'nowrap' }}>
                       {fmtDate(o.tanggal_selesai_rakit)}

@@ -6,7 +6,7 @@ import {
   FORM_TYPE_SHORT, FORM_TYPE_LABEL, STATUS_JASA_LABEL,
   deriveStatus, STATUS_LABEL, STATUS_COLOR,
   statusWaktu, WAKTU_COLOR, fmtDate, todayStr,
-  nomorAntrian, rencanaGeser,
+  nomorAntrian, rencanaGeser, bandingAntrian,
   templateUrlFor, PRODEV_BUCKET, DESIGN_FILE_ACCEPT, fileEntry, fileNameFromUrl, displayCustomer,
 } from '../../lib/prodev'
 
@@ -344,6 +344,28 @@ export default function ProdevQueue() {
     setBusyId(null)
   }
 
+  // ── Hold: order menunggu sesuatu → keluar dari antrian sampai dilanjutkan ──
+  async function hold(o) {
+    const alasan = prompt(`Hold "${o.customer_name} — ${o.brand_name || o.jenis_kemasan}".\nMenunggu apa? (cth. konfirmasi konsumen, file desain, bahan)`, '')
+    if (alasan === null) return
+    if (!alasan.trim()) { alert('Alasan hold wajib diisi supaya semua tahu order ini menunggu apa.'); return }
+    setBusyId(o.id)
+    const patch = { is_hold: true, alasan_hold: alasan.trim(), hold_at: new Date().toISOString(), hold_by: profile.id }
+    const { error } = await supabase.from('prodev_orders').update(patch).eq('id', o.id)
+    if (error) alert('Gagal: ' + error.message + '\n(Pastikan supabase/prodev_hold_migration.sql sudah dijalankan.)')
+    else setOrders(prev => prev.map(x => x.id === o.id ? { ...x, ...patch } : x))
+    setBusyId(null)
+  }
+
+  async function lanjutkan(o) {
+    if (!confirm(`Lanjutkan "${o.customer_name} — ${o.brand_name || o.jenis_kemasan}"? Order kembali masuk antrian.`)) return
+    setBusyId(o.id)
+    const { error } = await supabase.from('prodev_orders').update({ is_hold: false }).eq('id', o.id)
+    if (error) alert('Gagal: ' + error.message)
+    else setOrders(prev => prev.map(x => x.id === o.id ? { ...x, is_hold: false } : x))
+    setBusyId(null)
+  }
+
   // ── Hapus satu file (hasil layout) ──
   async function deleteFile(o, field, i) {
     if (!confirm('Hapus file ini?')) return
@@ -352,7 +374,7 @@ export default function ProdevQueue() {
     if (error) alert('Gagal: ' + error.message)
   }
 
-  const counts = { aktif:0, belum:0, layout:0, rakit:0, selesai:0, all: orders.length }
+  const counts = { aktif:0, belum:0, layout:0, rakit:0, hold:0, selesai:0, all: orders.length }
   const bebanLayout = {}   // jumlah layout aktif per layouter -- bahan leader membagi tugas
   orders.forEach(o => {
     const st = deriveStatus(o)
@@ -362,6 +384,7 @@ export default function ProdevQueue() {
       else bebanLayout[o.layouter_id] = (bebanLayout[o.layouter_id] || 0) + 1
     }
     else if (st === 'rakit') { counts.rakit++; counts.aktif++ }
+    else if (st === 'hold') counts.hold++
     else counts.selesai++ // terima + selesai dianggap selesai dari sisi prodev
   })
 
@@ -388,6 +411,7 @@ export default function ProdevQueue() {
       if (filter === 'belum')   return st === 'layout' && !o.layouter_id
       if (filter === 'layout')  return st === 'layout'
       if (filter === 'rakit')   return st === 'rakit'
+      if (filter === 'hold')    return st === 'hold'
       if (filter === 'selesai') return st === 'terima' || st === 'selesai'
       return true
     })
@@ -410,10 +434,11 @@ export default function ProdevQueue() {
     // Tahap Layout di atas (dikelompokkan per layouter), lalu Rakit, lalu sisanya;
     // di dalam satu antrian ikut nomor antrian.
     .sort((a, b) => {
-      const rank = { layout: 0, rakit: 1 }
-      const ra = rank[deriveStatus(a)] ?? 2, rb = rank[deriveStatus(b)] ?? 2
+      const rank = { layout: 0, rakit: 1, hold: 2 }
+      const ra = rank[deriveStatus(a)] ?? 3, rb = rank[deriveStatus(b)] ?? 3
       if (ra !== rb) return ra - rb
-      if (ra === 2) return 0
+      if (ra === 2) return bandingAntrian(a, b)
+      if (ra === 3) return 0
       if (ra === 0 && a.layouter_id !== b.layouter_id) {
         // Belum ditugaskan paling atas supaya leader langsung melihatnya
         return (a.layouter_id ? names[a.layouter_id] || '~' : '').localeCompare(b.layouter_id ? names[b.layouter_id] || '~' : '')
@@ -428,6 +453,7 @@ export default function ProdevQueue() {
   const isSampleMaker = profile?.role === 'sample_maker'
   const isInnersales  = profile?.role === 'sales' && profile?.is_innersales
   const bisaAturUrutan = isManager || isInnersales
+  const bisaHold      = isManager || isInnersales || isLeader
 
   return (
     <Layout title="Antrian Prodev">
@@ -441,6 +467,7 @@ export default function ProdevQueue() {
         <Stat label="Belum Ditugaskan" value={counts.belum} color="#dc2626" />
         <Stat label="Menunggu Layout" value={counts.layout}  color="#d97706" />
         <Stat label="Proses Rakit"    value={counts.rakit}   color="#2563eb" />
+        <Stat label="Hold"            value={counts.hold}    color="#64748b" />
         <Stat label="Selesai"         value={counts.selesai} color="#16a34a" />
       </div>
 
@@ -466,7 +493,7 @@ export default function ProdevQueue() {
       <div style={s.card}>
         <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:14, flexWrap:'wrap' }}>
           <div style={{ display:'flex', gap:6, flexWrap:'wrap', marginRight:'auto' }}>
-            {[['aktif','Aktif'],['belum','Belum Ditugaskan'],['layout','Menunggu Layout'],['rakit','Proses Rakit'],['selesai','Selesai'],['all','Semua']].map(([val, lbl]) => (
+            {[['aktif','Aktif'],['belum','Belum Ditugaskan'],['layout','Menunggu Layout'],['rakit','Proses Rakit'],['hold','Hold'],['selesai','Selesai'],['all','Semua']].map(([val, lbl]) => (
               <button key={val} onClick={() => setFilter(val)} style={{
                 padding:'6px 14px', borderRadius:20, fontSize:12.5, fontWeight:600, cursor:'pointer',
                 border: filter === val ? `1px solid ${C.orange}` : `1px solid ${C.border}`,
@@ -605,7 +632,15 @@ export default function ProdevQueue() {
                       ) : o.layouter_id ? (names[o.layouter_id] || '—')
                         : st === 'layout' ? <span style={s.badge('#dc2626')}>Belum ditugaskan</span> : '—'}
                     </td>
-                    <td style={s.td}><span style={s.badge(STATUS_COLOR[st])}>{STATUS_LABEL[st]}</span></td>
+                    <td style={s.td}>
+                      <span style={s.badge(STATUS_COLOR[st])}>{STATUS_LABEL[st]}</span>
+                      {st === 'hold' && (
+                        <div style={{ fontSize:11, color:'#64748b', marginTop:4, maxWidth:180, whiteSpace:'normal' }}>
+                          {o.alasan_hold || '—'}
+                          <div style={{ color:'#9ca3af', marginTop:2 }}>{fmtDate(o.hold_at)}{o.hold_by ? ` · ${names[o.hold_by] || ''}` : ''}</div>
+                        </div>
+                      )}
+                    </td>
                     <td style={{ ...s.td, whiteSpace:'nowrap' }}>
                       {fmtDate(o.tanggal_selesai_layout)}
                       {wLayout && <div><span style={{ ...s.badge(WAKTU_COLOR[wLayout]), fontSize:10.5 }}>{wLayout}</span></div>}
@@ -639,6 +674,13 @@ export default function ProdevQueue() {
                     </td>
                     <td style={{ ...s.td, whiteSpace:'nowrap' }}>
                       <button style={{ ...s.btnGhost, marginRight:6 }} onClick={() => setDetailId(o.id)}>Detail</button>
+                      {bisaHold && (st === 'layout' || st === 'rakit') && (
+                        <button style={{ ...s.btnGhost, marginRight:6, color:'#475569' }} disabled={busy}
+                          title="Tahan order ini (menunggu konsumen/file/bahan) — keluar dari antrian" onClick={() => hold(o)}>⏸ Hold</button>
+                      )}
+                      {bisaHold && st === 'hold' && (
+                        <button style={{ ...s.btnGreen, marginRight:6 }} disabled={busy} onClick={() => lanjutkan(o)}>▶ Lanjutkan</button>
+                      )}
                       {isLayouter && st === 'layout' && (
                         <>
                           <a href={templateUrlFor(o)} target="_blank" rel="noreferrer" title="Buka template dieline di Pacdora"
